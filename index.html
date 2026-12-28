@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kotoba practice</title>
+<meta name="claude:search" content="A Japanese vocabulary practice app for Minna no Nihongo I, Lessons 1 to 25, with 1,016 words and expressions. Practise by lesson or at random with flashcards, four options or typing, sort words into Hard, Medium and Low, and keep a personal revision list with spaced review dates. Indigo header with a Japanese wave pattern. Like a small Anki or flashcard drill that saves progress in the browser.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;700;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="bar">
+  <a class="brand" href="#home">ことば <span>practice</span></a>
+  <nav id="nav" aria-label="Main">
+    <a href="#home"><svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/></svg>Home</a>
+    <a href="#practice"><svg viewBox="0 0 24 24"><path d="M4 20l1-5L16 4l4 4L9 19z"/></svg>Practice</a>
+    <a href="#levels"><svg viewBox="0 0 24 24"><path d="M5 20v-6M12 20V9M19 20V4"/></svg>Levels</a>
+    <a href="#revision"><svg viewBox="0 0 24 24"><path d="M6 4h12v17l-6-4-6 4z"/></svg>Revision</a>
+    <a href="#words"><svg viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></svg>Words</a>
+  </nav>
+  <a class="gear" href="#options" aria-label="Settings"><svg viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg></a>
+</header>
+<p id="notice" role="status" hidden></p>
+<main id="app"></main>
+<div id="toast" role="status" aria-live="polite"></div>
+<noscript>This app needs JavaScript.</noscript>
+<script src="words.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
