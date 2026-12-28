@@ -4,14 +4,15 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Kotoba practice</title>
-<meta name="claude:search" content="A Japanese vocabulary practice app for Minna no Nihongo I, Lessons 1 to 25, with 1,016 words and expressions. Practise by lesson or at random with flashcards, four options or typing, sort words into Hard, Medium and Low, and keep a personal revision list with spaced review dates. Indigo header with a Japanese wave pattern. Like a small Anki or flashcard drill that saves progress in the browser.">
+<meta name="claude:search" content="A Japanese vocabulary practice app for Minna no Nihongo I, Lessons 1 to 25, with 1,016 words and expressions. Practise by lesson or at random with flashcards, four options or typing, sort words into Hard, Medium and Low, and keep a personal revision list with spaced review dates. The opening screen is an indigo night scene with a pink moon over Mount Fuji and waves, with today's word, progress rings and a chart of the week. Like a small Anki or flashcard drill that saves progress in the browser.">
+<meta name="author" content="Pritam">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;700;900&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Klee+One:wght@600&family=Zen+Kaku+Gothic+New:wght@400;500;700;900&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header class="bar">
-  <a class="brand" href="#home">ことば <span>practice</span></a>
+  <a class="brand" href="#home"><i>こ</i>ことば</a>
   <nav id="nav" aria-label="Main">
     <a href="#home"><svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/></svg>Home</a>
     <a href="#practice"><svg viewBox="0 0 24 24"><path d="M4 20l1-5L16 4l4 4L9 19z"/></svg>Practice</a>
@@ -23,6 +24,10 @@
 </header>
 <p id="notice" role="status" hidden></p>
 <main id="app"></main>
+<footer class="foot">
+  <span class="seal" aria-hidden="true">プ</span>
+  <p><b>Built by Pritam</b><span>Japanese vocabulary practice for JLPT N5 · Lessons 1–25 · 1,016 words</span></p>
+</footer>
 <div id="toast" role="status" aria-live="polite"></div>
 <noscript>This app needs JavaScript.</noscript>
 <script src="words.js"></script>

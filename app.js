@@ -24,6 +24,9 @@ const niceDate = (t) => { const [y, m, d] = t.split('-').map(Number); return new
 const LEVELS = ['hard', 'medium', 'low'];
 const LEVEL_NAME = { hard: 'Hard', medium: 'Medium', low: 'Low' };
 const LESSONS = [...new Set(WORDS.map((w) => w.lesson))];
+const TOPICS = ['Introducing yourself', 'Things around you', 'Places and shopping', 'Time and daily routine', 'Going places', 'Eating and doing', 'Giving and tools', 'Describing things', 'Likes and reasons', 'Where things are',
+  'Counting and family', 'Seasons, comparing', 'Wants and activities', 'Everyday actions', 'Using and knowing', 'Body, getting around', 'Health and duties', 'Hobbies, abilities', 'Experiences', 'Casual speech',
+  'Opinions and news', 'Clothes and homes', 'On the street', 'Giving and helping', 'Plans and goodbyes'];
 const byId = Object.fromEntries(WORDS.map((w) => [w.id, w]));
 
 /* =====================================================================
@@ -53,7 +56,7 @@ function cleanData(raw) {
   if (raw.prefs && typeof raw.prefs === 'object') for (const k in PREF_DEFAULT) if (typeof raw.prefs[k] === 'string') out.prefs[k] = raw.prefs[k];
   return out;
 }
-const PREF_DEFAULT = { theme: 'system', romaji: 'on', count: '20', timer: '0', lesson: '1' };
+const PREF_DEFAULT = { theme: 'system', romaji: 'on', count: '20', timer: '0', lesson: '1', voice: 'on', sound: 'on' };
 
 function notice(text) { $('#notice').textContent = text; $('#notice').hidden = !text; }
 function save() {
@@ -157,7 +160,7 @@ function makeOptions(w) {
 const LONG = { 'ā': '(?:ā|aa|a)', 'ī': '(?:ī|ii|i)', 'ū': '(?:ū|uu|u)', 'ē': '(?:ē|ee|ei|e)', 'ō': '(?:ō|ou|oo|o)' };
 function typedOk(w, dir, input) {
   if (!plain(input)) return false;
-  if (dir === 'je') {
+  if (dir !== 'ej') {
     const tidy = (s) => plain(s.trim().replace(/^(to|a|an|the)\s+/i, ''));
     const all = forms(w.en).flatMap((f) => [f, ...f.split(',')]).map(tidy).filter(Boolean);
     return all.includes(tidy(input)) || tidy(w.en) === tidy(input);
@@ -184,10 +187,10 @@ function startSession(words, title, opts = {}) {
   let list = shuffle(words); if (count) list = list.slice(0, count);
   if (order === 'lesson') list.sort((a, b) => (a.id < b.id ? -1 : 1));
   data.session = { title, mode, timer: Number(pref('timer')), res: [], cards: list.map((w) => {
-    const dir = setup.dir === 'mix' ? (Math.random() < 0.5 ? 'je' : 'ej') : setup.dir;
+    const dir = setup.dir === 'mix' || (setup.dir === 'li' && !japaneseVoice()) ? (Math.random() < 0.5 ? 'je' : 'ej') : setup.dir;
     return { id: w.id, dir, ...(mode === 'choice' ? { opts: makeOptions(w) } : {}) };
   }) };
-  save(); answered = null; flipped = false; go('play');
+  save(); answered = null; flipped = false; spoken = ''; go('play');
 }
 function answer(ok, info = {}) {
   if (answered) return;
@@ -196,6 +199,7 @@ function answer(ok, info = {}) {
   undo = JSON.stringify([data.words[c.id] ?? null, data.revision[c.id] ?? null, data.history[today()] ?? null]);
   answered = { ok, card: c, ...info };
   score(c.id, ok); s.res.push(ok ? 1 : 0);
+  chime(ok ? 'ok' : 'no');
   finishIfDone(s); save();
 }
 function finishIfDone(s) {
@@ -213,7 +217,7 @@ function acceptTyped() {
   score(id, true); s.res[s.res.length - 1] = 1; answered.ok = true;
   finishIfDone(s); save(); render();
 }
-function next() { answered = null; flipped = false; data.session ? render() : go('result'); }
+function next() { answered = null; flipped = false; if (data.session) render(); else { chime('done'); go('result'); } }
 
 /* =====================================================================
    7. SCREENS
@@ -224,48 +228,67 @@ const marksInner = (id) => LEVELS.map((l) => `<button class="${l}" data-act="lev
   `<button data-act="rev" data-id="${id}" aria-pressed="${!!data.revision[id]}">${data.revision[id] ? '✓ In revision' : '+ Revision'}</button>`;
 const marks = (id) => `<div class="marks" data-marks="${id}">${marksInner(id)}</div>`;
 const say = (id) => `<button class="say" data-act="say" data-id="${id}" aria-label="Hear ${esc(byId[id].jp)}"><svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9zM17 9a4 4 0 010 6"/></svg></button>`;
-const row = (w, extra = '') => `<div class="row"><div><span class="jp">${esc(w.jp)}</span> <span class="ro">${esc(w.romaji)}</span><div>${esc(w.en)} <span class="mut small">· L${w.lesson}${w.group ? ' · Group ' + w.group : ''}</span></div></div>${marks(w.id)}${extra}</div>`;
+const row = (w, extra = '') => `<div class="row"><div class="with-say">${say(w.id)}<div><span class="jp">${esc(w.jp)}</span> <span class="ro">${esc(w.romaji)}</span><div>${esc(w.en)} <span class="mut small">· L${w.lesson}${w.group ? ' · Group ' + w.group : ''}</span></div></div></div>${marks(w.id)}${extra}</div>`;
 let levelTab = 'hard', query = '', revQuery = '', shown = 50, confirmBox = '', pending = null, backup = '';
 const filter = { lesson: 'all', level: 'all', type: 'all', script: 'all' };
+
+let moreOpen = false;
+// A round progress ring. pc is 0 to 100.
+const ring = (pc, inside) => `<div class="ring"><svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="43"/><circle class="on" cx="50" cy="50" r="43" pathLength="100" stroke-dasharray="${pc} 100" ${pc ? '' : 'style="opacity:0"'}/></svg><div>${inside}</div></div>`;
+const greeting = () => { const h = new Date().getHours(); return h >= 4 && h < 11 ? ['おはようございます', 'Good morning'] : h >= 11 && h < 18 ? ['こんにちは', 'Hello'] : ['こんばんは', 'Good evening']; };
+// The same word all day, a new one tomorrow.
+const wordOfDay = () => { const list = WORDS.filter((w) => w.type !== 'expression' && !w.jp.includes('～')); let n = 7; for (const c of today()) n = (n * 31 + c.charCodeAt(0)) % 99991; return list[n % list.length]; };
+function weekChart() {
+  const days = [6, 5, 4, 3, 2, 1, 0].map((n) => addDays(today(), -n)), most = Math.max(10, ...days.map((d) => data.history[d]?.done || 0));
+  return `<div class="week">${days.map((d) => { const n = data.history[d]?.done || 0, [y, m, x] = d.split('-').map(Number); return `<div class="${d === today() ? 'now' : ''}"><b>${n || ''}</b><i style="height:${Math.max(4, n / most * 64)}px"></i><span>${new Date(y, m - 1, x).toLocaleDateString('en-IN', { weekday: 'short' })}</span></div>`; }).join('')}</div>`;
+}
+const SCENE = `<svg class="scene" viewBox="0 0 1200 460" preserveAspectRatio="xMaxYMax slice" aria-hidden="true"><defs><pattern id="wave" width="64" height="32" patternUnits="userSpaceOnUse"><g fill="#15265f" stroke="#5f79c9" stroke-width="1.6"><circle cx="0" cy="32" r="30"/><circle cx="64" cy="32" r="30"/><circle cx="0" cy="32" r="21"/><circle cx="64" cy="32" r="21"/><circle cx="0" cy="32" r="12"/><circle cx="64" cy="32" r="12"/><circle cx="32" cy="48" r="30"/><circle cx="32" cy="48" r="21"/></g></pattern></defs>
+  <circle cx="1040" cy="128" r="78" fill="#f6b9c6"/><g fill="#fff"><circle cx="690" cy="70" r="2"/><circle cx="800" cy="130" r="2.4"/><circle cx="905" cy="48" r="2"/><circle cx="1165" cy="52" r="2.4"/><circle cx="610" cy="150" r="1.8"/><circle cx="740" cy="190" r="1.6"/></g>
+  <path d="M520 400C700 350 800 230 878 176q22-14 44 0C1000 230 1110 350 1290 400z" fill="#3c59b4"/><path d="M806 236q40-36 72-60 22-14 44 0 34 24 74 60l-30-8-22 22-26-26-20 32-22-30-26 26-20-26z" fill="#fff"/>
+  <path d="M380 408q170-62 330-24t300-14 240 20v80H380z" fill="#24408f"/><rect y="396" x="-1200" width="2400" height="64" fill="url(#wave)"/></svg>`;
 
 const SCREENS = {
   home() {
     const due = dueWords().length, s = data.session, seen = WORDS.filter((w) => data.words[w.id]?.ok).length;
-    return `<div class="hero"><div class="due"><b>${due}</b><span>${due === 1 ? 'word' : 'words'} to revise today</span></div>
-      <div class="btns">${due ? '<button class="btn" data-act="revise">Revise now</button>' : ''}${s ? `<button class="btn${due ? ' ghost' : ''}" data-act="resume">Continue: ${esc(s.title)} (${s.res.length} of ${s.cards.length})</button>` : ''}
-      <button class="btn${due || s ? ' ghost' : ''}" data-act="mode-lessons">Practise by lesson</button><button class="btn ghost" data-act="mode-random">Random practice</button><a class="btn ghost" href="#revision">Revision list</a></div></div>
-      <div class="stats"><div><b>${WORDS.filter((w) => data.words[w.id]?.last === today()).length}</b>practised today</div><div><b>${streak()}</b>day streak</div><div><b>${seen}</b>of ${WORDS.length} words known</div></div>
-      <div><div class="head"><h2>Choose a lesson</h2><span class="mut small">Green shows how much you know</span></div><div class="less" style="margin-top:12px">${LESSONS.map((l) => { const a = WORDS.filter((w) => w.lesson === l), k = a.filter((w) => data.words[w.id]?.ok).length; return `<button data-act="lesson" data-v="${l}" style="--p:${Math.round(k / a.length * 100)}%">L${l}<small>${k}/${a.length}</small></button>`; }).join('')}</div></div>`;
+    const [hello, helloEn] = greeting(), wd = wordOfDay(), pc = seen / WORDS.length * 100;
+    return `<div class="hero">${SCENE}<div class="hello"><p>${helloEn}</p><h1>${hello}</h1><p class="lead">${due ? `<b>${due}</b> ${due === 1 ? 'word is' : 'words are'} ready to revise today.` : 'No revision due. Learn some new words.'}</p>
+      <div class="btns">${due ? '<button class="btn sun" data-act="revise">Revise now</button>' : ''}${s ? `<button class="btn ${due ? 'ghost' : 'sun'}" data-act="resume">Continue ${esc(s.title)}, ${s.res.length} of ${s.cards.length}</button>` : ''}
+      <button class="btn ${due || s ? 'ghost' : 'sun'}" data-act="mode-lessons">Practise by lesson</button><button class="btn ghost" data-act="mode-random">Random</button></div></div></div>
+      <div class="stats panel">${ring(pc, `<b>${seen}</b><span>of ${WORDS.length}</span>`)}<div class="nums"><div><b>${WORDS.filter((w) => data.words[w.id]?.last === today()).length}</b>words today</div><div><b>${streak()}</b>day streak</div></div>${weekChart()}</div>
+      <div class="panel today"><div><p class="mut">Word of the day</p><p class="jpbig">${esc(wd.jp)} ${say(wd.id)}</p><p><span class="ro">${esc(wd.romaji)}</span> ${esc(wd.en)} <span class="mut">· Lesson ${wd.lesson}</span></p></div>${marks(wd.id)}</div>
+      <div><h2>Lessons</h2><div class="less">${LESSONS.map((l) => { const a = WORDS.filter((w) => w.lesson === l), k = a.filter((w) => data.words[w.id]?.ok).length; return `<button data-act="lesson" data-v="${l}"><b>${l}</b><span>${TOPICS[l - 1]}<small>${k} of ${a.length} words</small></span><i><u style="width:${k / a.length * 100}%"></u></i></button>`; }).join('')}</div></div>`;
   },
   practice() {
     const n = matches().length, c = Number(pref('count')), q = c ? Math.min(c, n) : n;
-    return `<h1>Practice</h1>${field('Words from', seg('from', setup.from, [['lessons', 'Lessons I choose'], ['random', 'Random, all lessons']]))}
+    return `<h1>Practice</h1><div class="panel form">${field('Words from', seg('from', setup.from, [['lessons', 'Lessons I choose'], ['random', 'Random, all lessons']]))}
       ${setup.from === 'lessons' ? field('Lessons', `<div class="seg">${LESSONS.map((l) => `<button data-act="pick" data-v="${l}" aria-pressed="${setup.lessons.includes(l)}">${l}</button>`).join('')}</div><div class="btns" style="margin-top:10px"><button class="btn" data-act="all">Select all</button><button class="btn" data-act="none">Clear</button></div>`) : ''}
       ${field('How to practise', seg('mode', setup.mode, [['choice', '4 options'], ['card', 'Flashcard'], ['type', 'Type the answer']]))}
-      ${field('Direction', seg('dir', setup.dir, [['mix', 'Mixed'], ['je', 'Japanese → English'], ['ej', 'English → Japanese']]))}
+      ${field('Direction', seg('dir', setup.dir, [['mix', 'Mixed'], ['je', 'Japanese → English'], ['ej', 'English → Japanese'], ...(japaneseVoice() ? [['li', 'Listen → English']] : [])]))}
+      ${field('Number of questions', seg('p-count', c, [[10, '10'], [20, '20'], [50, '50'], [0, 'All']]))}
+      <button class="btn quiet" data-act="filters" aria-expanded="${moreOpen}">${moreOpen ? 'Fewer choices' : 'More choices: level, kind, timer'}</button>${moreOpen ? `
       ${field('Level', seg('level', setup.level, [['all', 'Any'], ['hard', 'Hard'], ['medium', 'Medium'], ['low', 'Low'], ['none', 'Not marked']]))}
       ${field('Kind of word', seg('type', setup.type, [['all', 'All'], ['word', 'Words'], ['verb', 'Verbs'], ['expression', 'Expressions']]))}
       ${field('Script', seg('script', setup.script, [['all', 'Both'], ['hiragana', 'Hiragana'], ['katakana', 'Katakana']]))}
-      ${field('Number of questions', seg('p-count', c, [[10, '10'], [20, '20'], [50, '50'], [0, 'All']]))}
       ${field('Order', seg('order', setup.order, [['random', 'Random'], ['lesson', 'Lesson order']]))}
-      ${field('Timer', seg('p-timer', pref('timer'), [[0, 'Off'], [10, '10 seconds'], [20, '20 seconds']]))}
-      <div><p class="mut" style="margin-bottom:8px">${n} ${n === 1 ? 'word matches' : 'words match'} your choices.${data.session ? ' Starting now replaces your unfinished practice.' : ''}</p><button class="btn main wide" data-act="start" ${n ? '' : 'disabled'}>${n ? `Start ${q} ${q === 1 ? 'question' : 'questions'}` : 'No words match'}</button></div>`;
+      ${field('Timer', seg('p-timer', pref('timer'), [[0, 'Off'], [10, '10 seconds'], [20, '20 seconds']]))}` : ''}</div>
+      <div class="startbar"><p>${n} ${n === 1 ? 'word matches' : 'words match'} your choices.${data.session ? ' Starting now replaces your unfinished practice.' : ''}</p><button class="btn main" data-act="start" ${n ? '' : 'disabled'}>${n ? `Start ${q} ${q === 1 ? 'question' : 'questions'}` : 'No words match'}</button></div>`;
   },
   play() {
     const s = data.session || answered?.last; if (!s) return go('home');
-    const i = answered ? s.res.length - 1 : s.res.length, c = s.cards[i], w = byId[c.id], je = c.dir === 'je', front = je ? w.jp : enPrompt(w), jpBack = !je;
+    const i = answered ? s.res.length - 1 : s.res.length, c = s.cards[i], w = byId[c.id], je = c.dir !== 'ej', listen = c.dir === 'li', front = je ? w.jp : enPrompt(w), jpBack = !je;
     let body = '';
-    const face = (text, jp, ask) => `<span class="big${jp ? '' : ' en'}">${esc(text)}</span><span class="mut">${ask}</span>`;
+    const hidden = `<span class="tag">Lesson ${w.lesson}</span><button class="play-big" data-act="say" data-id="${w.id}" aria-label="Hear the word again"><svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9zM16.5 8.5a5 5 0 010 7M19 6a8.5 8.5 0 010 12"/></svg></button>`;
+    const face = (text, jp, ask) => `<span class="tag">Lesson ${w.lesson}${w.group ? ' · Group ' + w.group : ''}</span><span class="big${jp ? '' : ' en'}">${esc(text)}</span><span class="mut">${ask}</span>`;
     if (s.mode === 'card') {
-      body = flipped ? `<div class="face">${face(je ? w.en : w.jp, jpBack, '')}<span class="ro">${esc(w.romaji)}</span><span class="mut">${esc(je ? w.jp : w.en)}</span>${say(w.id)}</div><div class="btns"><button class="btn" style="flex:1" data-act="knew" data-v="0">I did not know it</button><button class="btn main" style="flex:1" data-act="knew" data-v="1">I knew it</button></div>`
-        : `<button class="face" data-act="flip">${face(front, je, 'Tap or press Space to turn the card')}</button>`;
+      body = flipped ? `<div class="face turn">${face(je ? w.en : w.jp, jpBack, '')}<span class="ro">${esc(w.romaji)}</span><span class="mut">${esc(je ? w.jp : w.en)}</span>${say(w.id)}</div><div class="btns"><button class="btn" style="flex:1" data-act="knew" data-v="0">I did not know it</button><button class="btn main" style="flex:1" data-act="knew" data-v="1">I knew it</button></div>`
+        : listen ? `<div class="face">${hidden}<span class="mut">Listen, then turn the card</span><button class="btn main" data-act="flip">Turn the card</button></div>` : `<button class="face" data-act="flip">${face(front, je, 'Tap or press Space to turn the card')}</button>`;
     } else {
-      body = `<div class="face">${face(front, je, je ? 'What does it mean?' : 'Say it in Japanese')}${je ? say(w.id) : ''}</div>`;
+      body = listen && !answered ? `<div class="face">${hidden}<span class="mut">Listen. What does it mean?</span></div>` : `<div class="face">${face(front, je, je ? 'What does it mean?' : 'Say it in Japanese')}${je ? say(w.id) : ''}</div>`;
       if (s.mode === 'choice') body += `<div class="opts">${c.opts.map((o, k) => `<button data-act="opt" data-v="${k}" ${answered ? 'disabled' : ''} class="${answered ? (o === c.id ? 'ok' : k === answered.pick ? 'no' : '') : ''}"><b>${k + 1}</b><span>${esc(je ? byId[o].en : byId[o].jp)}</span></button>`).join('')}</div>`;
       else if (!answered) body += `<form class="type" id="typeform"><input class="field" id="typed" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Your answer" placeholder="${je ? 'Type the English meaning' : 'Type in kana or rōmaji'}"><button class="btn main">Check</button></form>`;
       if (answered) {
         const p = answered.pick >= 0 && !answered.ok ? byId[c.opts[answered.pick]] : null;
-        body += `<div class="fb ${answered.ok ? 'low' : 'hard'}" role="status"><span class="st">${answered.ok ? 'Correct' : answered.late ? 'Time is up' : 'Not correct'}</span><span class="jp">${esc(w.jp)}</span><span class="ro">${esc(w.romaji)}</span><span>${esc(w.en)}</span>${p ? `<span class="mut">You chose ${esc(p.jp)} = ${esc(p.en)}</span>` : ''}${answered.typed ? `<span class="mut">You typed: ${esc(answered.typed)}</span>` : ''}</div>
+        body += `<div class="fb ${answered.ok ? 'low' : 'hard'}" role="status"><span class="st">${answered.ok ? 'Correct' : answered.late ? 'Time is up' : 'Not correct'}</span><span class="jp">${esc(w.jp)} ${say(w.id)}</span><span class="ro">${esc(w.romaji)}</span><span>${esc(w.en)}</span>${p ? `<span class="mut">You chose ${esc(p.jp)} = ${esc(p.en)}</span>` : ''}${answered.typed ? `<span class="mut">You typed: ${esc(answered.typed)}</span>` : ''}</div>
           <div class="btns">${s.mode === 'type' && !answered.ok && !answered.late ? '<button class="btn" data-act="accept">My answer was right</button>' : ''}<button class="btn main" id="next" style="flex:1" data-act="next">${s.res.length < s.cards.length ? 'Next' : 'See result'}</button></div>`;
       }
     }
@@ -277,8 +300,8 @@ const SCREENS = {
   result() {
     if (!result) return go('home');
     const r = result, pc = Math.round(r.ok / r.total * 100);
-    return `<div><p class="mut">${esc(r.title)}</p><p class="score">${r.ok} / ${r.total}</p><p>${pc === 100 ? 'All correct. すごい！' : pc >= 80 ? 'Very good. Finish the missed words.' : 'Practise the missed words again.'}</p></div>
-      <div class="btns">${r.missed.length ? '<button class="btn main" data-act="missed">Practise missed words</button><button class="btn" data-act="missed-rev">Add all missed words to revision</button>' : ''}<a class="btn" href="#practice">New practice</a><a class="btn" href="#home">Home</a></div>
+    return `<div class="panel done">${ring(pc, `<b class="score">${r.ok} / ${r.total}</b><span>${pc}%</span>`)}<div><p class="mut">${esc(r.title)}</p><p class="jpbig">${pc === 100 ? 'よくできました！' : pc >= 80 ? 'Very good' : 'Keep going'}</p><p>${pc === 100 ? 'Every answer was correct.' : pc >= 80 ? 'Only a few words left to learn.' : 'Practise the missed words again.'}</p>
+      <div class="btns">${r.missed.length ? '<button class="btn main" data-act="missed">Practise missed words</button><button class="btn" data-act="missed-rev">Add all missed words to revision</button>' : ''}<a class="btn" href="#practice">New practice</a><a class="btn" href="#home">Home</a></div></div></div>
       ${r.missed.length ? `<div><h2>Missed words (${r.missed.length})</h2><div class="rows">${r.missed.map((id) => row(byId[id])).join('')}</div></div>` : ''}`;
   },
   levels() {
@@ -302,14 +325,17 @@ const SCREENS = {
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:12px">${sel('lesson', 'Lesson', [['all', 'All lessons'], ...LESSONS.map((l) => [l, 'Lesson ' + l])])}${sel('level', 'Level', [['all', 'Any level'], ['hard', 'Hard'], ['medium', 'Medium'], ['low', 'Low'], ['none', 'Not marked']])}${sel('type', 'Kind', [['all', 'All kinds'], ['word', 'Words'], ['verb', 'Verbs'], ['expression', 'Expressions']])}${sel('script', 'Script', [['all', 'Both'], ['hiragana', 'Hiragana'], ['katakana', 'Katakana']])}</div><div id="found">${found()}</div>`;
   },
   options() {
-    return `<h1>Settings</h1>${field('Theme', seg('p-theme', pref('theme'), [['system', 'Same as device'], ['light', 'Light'], ['dark', 'Dark']]))}${field('Rōmaji', seg('p-romaji', pref('romaji'), [['on', 'Show'], ['off', 'Hide']]))}
-      ${field('Usual number of questions', seg('p-count', pref('count'), [[10, '10'], [20, '20'], [50, '50'], [0, 'All']]))}${field('Usual timer', seg('p-timer', pref('timer'), [[0, 'Off'], [10, '10 seconds'], [20, '20 seconds']]))}
-      <div style="display:grid;gap:10px"><h2>Backup</h2><p>Your data stays in this browser only. Clearing browser data deletes it, so export a backup sometimes, and import it on another phone or computer.</p>
+    return `<h1>Settings</h1><div class="panel form">${field('Theme', seg('p-theme', pref('theme'), [['system', 'Same as device'], ['light', 'Light'], ['dark', 'Dark']]))}${field('Rōmaji', seg('p-romaji', pref('romaji'), [['on', 'Show'], ['off', 'Hide']]))}
+      ${field('Usual number of questions', seg('p-count', pref('count'), [[10, '10'], [20, '20'], [50, '50'], [0, 'All']]))}${field('Usual timer', seg('p-timer', pref('timer'), [[0, 'Off'], [10, '10 seconds'], [20, '20 seconds']]))}</div>
+      <div class="panel form"><h2>Sound</h2>${field('Say Japanese words by themselves', seg('p-voice', pref('voice'), [['on', 'On'], ['off', 'Only when I press the speaker']]))}${field('Right and wrong answer sounds', seg('p-sound', pref('sound'), [['on', 'On'], ['off', 'Off']]))}
+      ${japaneseVoice() ? '<div class="btns"><button class="btn" data-act="test-voice">Test the Japanese voice</button></div>' : '<div class="empty"><p><b>No Japanese voice was found on this device.</b> The speaker buttons appear once there is one.</p><p class="mut">Windows: Settings, Time and language, Speech, Add voices, Japanese. Android: install the Japanese voice in Text-to-speech settings. iPhone and Mac usually have one already. Then close the browser and open it again.</p></div>'}</div>
+      <div class="panel form"><h2>Backup</h2><p>Your data stays in this browser only. Clearing browser data deletes it, so export a backup sometimes, and import it on another phone or computer.</p>
       <div class="btns"><button class="btn main" data-act="export">Export my data</button><label class="btn">Import a file<input type="file" id="file" accept=".json,application/json" style="position:absolute;opacity:0;width:1px;height:1px"></label></div>
       <label class="lab" for="backup" style="margin:0">Backup text</label><textarea class="field" id="backup" placeholder="Export puts your backup here. You can also paste a backup here." spellcheck="false">${esc(backup)}</textarea>
       <div class="btns"><button class="btn" data-act="copy">Copy text</button><button class="btn" data-act="paste">Import this text</button></div>
       ${confirmBox === 'import' ? `<div class="empty"><p><b>Replace your data with this backup?</b> It has ${Object.values(pending.words).filter((w) => w.level).length} words with a level and ${Object.keys(pending.revision).length} revision words.</p><div class="btns" style="margin-top:10px"><button class="btn main" data-act="import-yes">Replace my data</button><button class="btn" data-act="cancel">Cancel</button></div></div>` : ''}</div>
-      <div style="display:grid;gap:10px;justify-items:start"><h2>Reset</h2>${confirmBox === 'reset' ? '<div class="empty"><p><b>Delete all levels, revision words and scores?</b> You cannot undo this.</p><div class="btns" style="margin-top:10px"><button class="btn bad" data-act="reset-yes">Delete everything</button><button class="btn" data-act="cancel">Cancel</button></div></div>' : '<button class="btn bad" data-act="reset">Reset all data</button>'}</div>`;
+      <div class="panel form"><h2>Reset</h2>${confirmBox === 'reset' ? '<div class="empty"><p><b>Delete all levels, revision words and scores?</b> You cannot undo this.</p><div class="btns" style="margin-top:10px"><button class="btn bad" data-act="reset-yes">Delete everything</button><button class="btn" data-act="cancel">Cancel</button></div></div>' : '<button class="btn bad" data-act="reset">Reset all data</button>'}</div>
+      <div class="panel"><h2>About this app</h2><p style="margin-top:8px"><b>Built by Pritam</b> to learn the words of Minna no Nihongo I, Lessons 1–25, for JLPT N5.</p></div>`;
   },
 };
 
@@ -333,10 +359,12 @@ function go(name) { if (route() === name && location.hash) render(); else locati
 function render() {
   clearInterval(ticker);
   const r = route(), html = SCREENS[r]();
+  if (r !== 'play') hush();
+  document.body.classList.toggle('playing', r === 'play');
   if (!html) return;
   $('#app').innerHTML = html;
   document.querySelectorAll('#nav a').forEach((a) => (a.hash === '#' + r ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
-  if (r === 'play') { if (answered) $('#next')?.focus({ preventScroll: true }); else { $('#typed')?.focus({ preventScroll: true }); startClock(); } $('#next')?.scrollIntoView({ block: 'nearest' }); }
+  if (r === 'play') { if (answered) $('#next')?.focus({ preventScroll: true }); else { $('#typed')?.focus({ preventScroll: true }); startClock(); } autoSpeak(data.session || answered.last); $('#next')?.scrollIntoView({ block: 'nearest' }); }
 }
 function startClock() {
   const s = data.session; if (!s?.timer || flipped) return;
@@ -356,10 +384,45 @@ function toast(text) { const t = $('#toast'); t.textContent = text; t.classList.
 /* =====================================================================
    9. BUTTONS AND KEYS
    ===================================================================== */
+// The browser reads the word aloud with the device's own Japanese voice.
+function japaneseVoice() { try { return speechSynthesis.getVoices().find((v) => v.lang.toLowerCase().startsWith('ja')) || null; } catch (e) { return null; } }
 function speak(id) {
-  try { const u = new SpeechSynthesisUtterance(byId[id].jp.split(' / ')[0].replace(/[［\[（(].*?[］\]）)]/g, '').replace(/[～。]/g, '')); u.lang = 'ja-JP'; u.rate = 0.85; u.voice = speechSynthesis.getVoices().find((v) => v.lang.startsWith('ja')) || null; speechSynthesis.cancel(); speechSynthesis.speak(u); } catch (e) { /* no voice */ }
+  const voice = japaneseVoice(); if (!voice) return;
+  try {
+    const u = new SpeechSynthesisUtterance(byId[id].jp.split(' / ')[0].replace(/[［\[（(].*?[］\]）)]/g, '').replace(/[～]/g, ''));
+    u.lang = 'ja-JP'; u.rate = 0.85; u.voice = voice; speechSynthesis.cancel(); speechSynthesis.speak(u);
+  } catch (e) { /* no voice */ }
 }
-function checkVoice() { try { document.documentElement.classList.toggle('voice', speechSynthesis.getVoices().some((v) => v.lang.startsWith('ja'))); } catch (e) { /* none */ } }
+let hadVoice = null;
+function checkVoice() {
+  const has = !!japaneseVoice(); document.documentElement.classList.toggle('voice', has);
+  if (hadVoice !== null && has !== hadVoice && ['practice', 'options'].includes(route())) render();
+  hadVoice = has;
+}
+// Short notes made by the browser, so no sound files are needed.
+let audio;
+function chime(kind) {
+  if (pref('sound') !== 'on') return;
+  try {
+    audio ??= new AudioContext(); audio.resume();
+    const notes = { ok: [[659, 0], [988, 0.09]], no: [[247, 0], [208, 0.13]], done: [[523, 0], [659, 0.12], [784, 0.24], [1047, 0.36]] }[kind];
+    for (const [hz, at] of notes) {
+      const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + at;
+      o.type = 'sine'; o.frequency.value = hz; g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.16, t + 0.015); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.32);
+      o.connect(g).connect(audio.destination); o.start(t); o.stop(t + 0.35);
+    }
+  } catch (e) { /* no sound */ }
+}
+// Says the Japanese when it is on screen: with the question, or after the answer.
+let spoken = '', speakTimer = 0;
+function hush() { clearTimeout(speakTimer); try { speechSynthesis.cancel(); } catch (e) { /* no voice */ } }
+function autoSpeak(s) {
+  const n = answered ? s.res.length - 1 : s.res.length, c = s.cards[n], back = answered || flipped;
+  if (!back && c.dir === 'ej') return;
+  if (back && c.dir !== 'ej') return;
+  const key = s.cards.length + c.id + n + !!back; if (key === spoken) return; spoken = key; hush();
+  if (c.dir === 'li') speak(c.id); else if (pref('voice') === 'on') speakTimer = setTimeout(() => speak(c.id), answered ? 450 : 120);
+}
 function checkBackup(text) {
   try { pending = cleanData(JSON.parse(text)); } catch (e) { pending = null; }
   confirmBox = pending ? 'import' : ''; if (!pending) toast('This is not a backup from this app.'); render();
@@ -373,17 +436,18 @@ const ACTIONS = {
   set(b) { const k = b.dataset.k, v = b.dataset.v; if (k.startsWith('p-')) setPref(k.slice(2), v); else setup[k] = v; render(); document.querySelector(`[data-k="${k}"][data-v="${v}"]`)?.focus({ preventScroll: true }); },
   pick(b) { const l = Number(b.dataset.v); chooseLessons(setup.lessons.includes(l) ? setup.lessons.filter((x) => x !== l) : [...setup.lessons, l]); },
   all() { chooseLessons(LESSONS.slice()); }, none() { chooseLessons([]); },
+  filters() { moreOpen = !moreOpen; render(); $('[data-act=filters]').focus({ preventScroll: true }); },
   start() { startSession(matches(), lessonTitle(), { count: Number(pref('count')), order: setup.order }); },
   'mode-lessons'() { setup.from = 'lessons'; setup.level = 'all'; go('practice'); }, 'mode-random'() { setup.from = 'random'; setup.level = 'all'; go('practice'); },
   lesson(b) { Object.assign(setup, { from: 'lessons', level: 'all', type: 'all', script: 'all', lessons: [Number(b.dataset.v)] }); setPref('lesson', b.dataset.v); go('practice'); },
-  resume() { answered = null; flipped = false; go('play'); },
+  resume() { spoken = ''; answered = null; flipped = false; go('play'); },
   flip() { flipped = true; render(); }, knew(b) { answer(b.dataset.v === '1'); next(); },
   opt(b) { const c = data.session.cards[data.session.res.length], k = Number(b.dataset.v); answer(c.opts[k] === c.id, { pick: k }); render(); },
-  next, accept: acceptTyped, say(b) { speak(b.dataset.id); },
+  'test-voice'() { speak('L01-001'); }, next, accept: acceptTyped, say(b) { speak(b.dataset.id); },
   level(b) { setLevel(b.dataset.id, b.dataset.v); route() === 'levels' ? render() : refreshMarks(b.dataset.id, b); },
   rev(b) { const id = b.dataset.id; toggleRevision(id); toast(data.revision[id] ? 'Added to revision' : 'Removed from revision'); route() === 'revision' ? render() : refreshMarks(id, b); },
   tab(b) { levelTab = b.dataset.v; render(); },
-  section() { Object.assign(setup, { from: 'random', level: levelTab, type: 'all', script: 'all' }); go('practice'); },
+  section() { Object.assign(setup, { from: 'random', level: levelTab, type: 'all', script: 'all' }); moreOpen = true; go('practice'); },
   revise() { startSession(dueWords(), 'Revision'); }, 'revise-all'() { startSession(revisionWords(), 'Revision, all words'); },
   missed() { startSession(result.missed.map((id) => byId[id]), 'Missed words', { mode: result.mode }); },
   'missed-rev'() { result.missed.forEach(addRevision); save(); toast('Missed words added to revision'); render(); },
