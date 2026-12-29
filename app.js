@@ -24,11 +24,24 @@ const niceDate = (t) => { const [y, m, d] = t.split('-').map(Number); return new
 const LEVELS = ['hard', 'medium', 'low'];
 const LEVEL_NAME = { hard: 'Hard', medium: 'Medium', low: 'Low' };
 const LESSONS = [...new Set(WORDS.map((w) => w.lesson))].filter((l) => l <= 25);
-// Extra sets from extras.js use numbers above 100.
+// Premium sets use numbers above 100. Only their names are here: the cards are locked in premium.js.
+const SETS = [
+  { id: 101, name: 'Greetings', about: 'Every greeting from class' },
+  { id: 102, name: 'What do you say?', about: 'Replies and situations' },
+  { id: 103, name: 'Names and self-introduction', about: 'さん, さま, requests, bows' },
+  { id: 104, name: 'Numbers', about: '0 to 10 crore' },
+  { id: 105, name: 'Time', about: 'O’clock, hours, minutes' },
+  { id: 106, name: 'Calendar', about: 'Days, months, weeks, years' },
+  { id: 107, name: 'Counters: no change', about: 'ばん だい まい にん つ' },
+  { id: 108, name: 'Counters: K sounds', about: 'こ かい けん' },
+  { id: 109, name: 'Counters: S sounds', about: 'さい さつ ちゃく そく' },
+  { id: 110, name: 'Counters: H sounds', about: 'ほん はい ひき' },
+];
 const setInfo = Object.fromEntries(SETS.map((x) => [x.id, x]));
 const isExtra = (w) => w.lesson > 25;
 const lessonName = (l) => (setInfo[l] ? setInfo[l].name : 'Lesson ' + l);
 const place = new Map(WORDS.map((w, i) => [w.id, i]));
+const known = (id) => !!byId[id] || /^X1\d\d-\d{3}$/.test(id); // also keeps progress on premium cards while they are locked
 const TOPICS = ['Introducing yourself', 'Things around you', 'Places and shopping', 'Time and daily routine', 'Going places', 'Eating and doing', 'Giving and tools', 'Describing things', 'Likes and reasons', 'Where things are',
   'Counting and family', 'Seasons, comparing', 'Wants and activities', 'Everyday actions', 'Using and knowing', 'Body, getting around', 'Health and duties', 'Hobbies, abilities', 'Experiences', 'Casual speech',
   'Opinions and news', 'Clothes and homes', 'On the street', 'Giving and helping', 'Plans and goodbyes'];
@@ -46,22 +59,22 @@ function cleanData(raw) {
   if (!raw || typeof raw !== 'object' || raw.version !== 1 || typeof raw.words !== 'object') return null;
   const out = emptyData(), num = (n) => (Number.isFinite(n) && n >= 0 ? Math.floor(n) : 0);
   for (const [id, r] of Object.entries(raw.words || {})) {
-    if (byId[id] && r) out.words[id] = { level: LEVELS.includes(r.level) ? r.level : '', ok: num(r.ok), no: num(r.no), last: isDate(r.last) ? r.last : '' };
+    if (known(id) && r) out.words[id] = { level: LEVELS.includes(r.level) ? r.level : '', ok: num(r.ok), no: num(r.no), last: isDate(r.last) ? r.last : '' };
   }
   for (const [id, r] of Object.entries(raw.revision || {})) {
-    if (byId[id] && r) out.revision[id] = { added: isDate(r.added) ? r.added : today(), next: isDate(r.next) ? r.next : today(), step: Math.min(num(r.step), 4), note: String(r.note ?? '').slice(0, 200) };
+    if (known(id) && r) out.revision[id] = { added: isDate(r.added) ? r.added : today(), next: isDate(r.next) ? r.next : today(), step: Math.min(num(r.step), 4), note: String(r.note ?? '').slice(0, 200) };
   }
   for (const [d, r] of Object.entries(raw.history || {})) if (isDate(d) && r) out.history[d] = { done: num(r.done), ok: num(r.ok) };
   const s = raw.session;
   if (s && Array.isArray(s.cards) && s.cards.length && Array.isArray(s.res) && s.res.length < s.cards.length &&
-      s.cards.every((c) => c && byId[c.id] && (!c.opts || (Array.isArray(c.opts) && c.opts.every((o) => byId[o])))) && ['card', 'choice', 'type'].includes(s.mode) &&
+      s.cards.every((c) => c && known(c.id) && (!c.opts || (Array.isArray(c.opts) && c.opts.every(known)))) && ['card', 'choice', 'type'].includes(s.mode) &&
       (s.mode !== 'choice' || s.cards.every((c) => c.opts))) {
     out.session = { title: String(s.title), mode: s.mode, timer: num(s.timer), cards: s.cards, res: s.res.map((x) => (x ? 1 : 0)) };
   }
   if (raw.prefs && typeof raw.prefs === 'object') for (const k in PREF_DEFAULT) if (typeof raw.prefs[k] === 'string') out.prefs[k] = raw.prefs[k];
   return out;
 }
-const PREF_DEFAULT = { theme: 'system', romaji: 'on', count: '20', timer: '0', lesson: '1', voice: 'on', sound: 'on' };
+const PREF_DEFAULT = { theme: 'system', romaji: 'on', count: '20', timer: '0', lesson: '1', voice: 'on', sound: 'on', motion: 'on' };
 
 function notice(text) { $('#notice').textContent = text; $('#notice').hidden = !text; }
 function save() {
@@ -100,6 +113,7 @@ function applyPrefs() {
   const t = pref('theme'), root = document.documentElement;
   if (t === 'light' || t === 'dark') { root.dataset.theme = t; root.dataset.mine = '1'; }
   else if (root.dataset.mine) { delete root.dataset.theme; delete root.dataset.mine; }
+  root.classList.toggle('still', pref('motion') === 'off');
   root.classList.toggle('noro', pref('romaji') === 'off');
 }
 
@@ -146,8 +160,10 @@ function forms(text) {
 }
 const plain = (s) => s.toLowerCase().normalize('NFC').replace(/[\s　、。，．.,!！?？…・·'’‘"“”~～〜\-［］\[\]（）()]/g, '');
 const toHira = (s) => plain(s).replace(/[ァ-ヶ]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x60));
-const kana = new Map(WORDS.map((w) => [w.id, [...new Set(forms(w.jp).map(toHira).filter(Boolean))]]));
-const meaningWords = new Map(WORDS.map((w) => [w.id, new Set((w.en.toLowerCase().match(/[a-z]+/g) || []).filter((t) => !SKIP.has(t)))]));
+const kanaOf = (w) => [...new Set(forms(w.jp).map(toHira).filter(Boolean))];
+const kana = new Map(WORDS.map((w) => [w.id, kanaOf(w)]));
+const meaningOf = (w) => new Set((w.en.toLowerCase().match(/[a-z]+/g) || []).filter((t) => !SKIP.has(t)));
+const meaningWords = new Map(WORDS.map((w) => [w.id, meaningOf(w)]));
 
 // True when two words could both be a correct answer.
 function clash(a, b) {
@@ -212,7 +228,7 @@ function startSession(words, title, opts = {}) {
   let list = shuffle(words); if (count) list = list.slice(0, count);
   if (order === 'lesson') list.sort((a, b) => place.get(a.id) - place.get(b.id));
   data.session = { title, mode, timer: Number(pref('timer')), res: [], cards: list.map((w) => {
-    const dir = mode === 'type' && w.pool === 'reply' ? 'ej' : setup.dir === 'mix' || (setup.dir === 'li' && !japaneseVoice()) ? (Math.random() < 0.5 ? 'je' : 'ej') : setup.dir;
+    const dir = mode === 'type' && w.pool === 'reply' ? 'ej' : opts.dir ? opts.dir : setup.dir === 'mix' || (setup.dir === 'li' && !japaneseVoice()) ? (Math.random() < 0.5 ? 'je' : 'ej') : setup.dir;
     return { id: w.id, dir, ...(mode === 'choice' ? { opts: makeOptions(w) } : {}) };
   }) };
   save(); answered = null; flipped = false; spoken = ''; go('play');
@@ -242,7 +258,7 @@ function acceptTyped() {
   score(id, true); s.res[s.res.length - 1] = 1; answered.ok = true;
   finishIfDone(s); save(); render();
 }
-function next() { answered = null; flipped = false; if (data.session) render(); else { chime('done'); go('result'); } }
+function next() { answered = null; flipped = false; howOpen = false; if (data.session) render(); else { chime('done'); go('result'); } }
 
 /* =====================================================================
    7. SCREENS
@@ -258,8 +274,9 @@ let levelTab = 'hard', query = '', revQuery = '', shown = 50, confirmBox = '', p
 const filter = { lesson: 'all', level: 'all', type: 'all', script: 'all' };
 
 let moreOpen = false;
-// A round progress ring. pc is 0 to 100.
-const ring = (pc, inside) => `<div class="ring"><svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="43"/><circle class="on" cx="50" cy="50" r="43" pathLength="100" stroke-dasharray="${pc} 100" ${pc ? '' : 'style="opacity:0"'}/></svg><div>${inside}</div></div>`;
+// A glass ball that fills with water. pc is 0 to 100.
+const WAVE = 'M-100 3Q-87.5-3-75 3T-50 3T-25 3T0 3T25 3T50 3T75 3T100 3T125 3T150 3V120H-100z';
+const orb = (pc, inside) => `<div class="orb"><svg viewBox="0 0 100 100" aria-hidden="true"><clipPath id="ball"><circle cx="50" cy="50" r="46"/></clipPath><circle class="glass" cx="50" cy="50" r="46"/><g clip-path="url(#ball)"><g transform="translate(0 ${pc ? 100 - Math.max(10, pc * 1.06) : 112})"><path class="w2" d="${WAVE}"/><path class="w1" d="${WAVE}"/></g></g><circle class="rim" cx="50" cy="50" r="46"/><path class="shine" d="M17 36A36 36 0 0 1 41 15"/></svg><div>${inside}</div></div>`;
 const greeting = () => { const h = new Date().getHours(); return h >= 4 && h < 11 ? ['おはようございます', 'Good morning'] : h >= 11 && h < 18 ? ['こんにちは', 'Hello'] : ['こんばんは', 'Good evening']; };
 // The same word all day, a new one tomorrow.
 const wordOfDay = () => { const list = WORDS.filter((w) => w.type !== 'expression' && !isExtra(w) && !w.jp.includes('～')); let n = 7; for (const c of today()) n = (n * 31 + c.charCodeAt(0)) % 99991; return list[n % list.length]; };
@@ -267,14 +284,16 @@ function weekChart() {
   const days = [6, 5, 4, 3, 2, 1, 0].map((n) => addDays(today(), -n)), most = Math.max(10, ...days.map((d) => data.history[d]?.done || 0));
   return `<div class="week">${days.map((d) => { const n = data.history[d]?.done || 0, [y, m, x] = d.split('-').map(Number); return `<div class="${d === today() ? 'now' : ''}"><b>${n || ''}</b><i style="height:${Math.max(4, n / most * 64)}px"></i><span>${new Date(y, m - 1, x).toLocaleDateString('en-IN', { weekday: 'short' })}</span></div>`; }).join('')}</div>`;
 }
+const lockIcon = () => (premium ? '' : '<svg viewBox="0 0 24 24" aria-label="Premium"><rect x="5" y="11" width="14" height="9" rx="2.5"/><path d="M8 11V8a4 4 0 018 0v3"/></svg>');
 function tile(l, num, name, about = '') {
   const a = WORDS.filter((w) => w.lesson === l), k = a.filter((w) => data.words[w.id]?.ok).length;
+  if (setInfo[l] && !premium) return `<button data-act="lesson" data-v="${l}" class="locked">${lockIcon()}<span>${name}<small>${about}</small></span></button>`;
   return `<button data-act="lesson" data-v="${l}">${num ? `<b>${num}</b>` : ''}<span>${name}<small>${about ? about + '<br>' : ''}${k} of ${a.length}</small></span><i><u style="width:${k / a.length * 100}%"></u></i></button>`;
 }
 const SCENE = `<svg class="scene" viewBox="0 0 1200 460" preserveAspectRatio="xMaxYMax slice" aria-hidden="true"><defs><pattern id="wave" width="64" height="32" patternUnits="userSpaceOnUse"><g fill="#15265f" stroke="#5f79c9" stroke-width="1.6"><circle cx="0" cy="32" r="30"/><circle cx="64" cy="32" r="30"/><circle cx="0" cy="32" r="21"/><circle cx="64" cy="32" r="21"/><circle cx="0" cy="32" r="12"/><circle cx="64" cy="32" r="12"/><circle cx="32" cy="48" r="30"/><circle cx="32" cy="48" r="21"/></g></pattern></defs>
   <circle cx="1040" cy="128" r="78" fill="#f6b9c6"/><g fill="#fff"><circle cx="690" cy="70" r="2"/><circle cx="800" cy="130" r="2.4"/><circle cx="905" cy="48" r="2"/><circle cx="1165" cy="52" r="2.4"/><circle cx="610" cy="150" r="1.8"/><circle cx="740" cy="190" r="1.6"/></g>
   <path d="M520 400C700 350 800 230 878 176q22-14 44 0C1000 230 1110 350 1290 400z" fill="#3c59b4"/><path d="M806 236q40-36 72-60 22-14 44 0 34 24 74 60l-30-8-22 22-26-26-20 32-22-30-26 26-20-26z" fill="#fff"/>
-  <path d="M380 408q170-62 330-24t300-14 240 20v80H380z" fill="#24408f"/><rect y="396" x="-1200" width="2400" height="64" fill="url(#wave)"/></svg>`;
+  <path d="M380 408q170-62 330-24t300-14 240 20v80H380z" fill="#24408f"/><rect class="sea" y="396" x="-1264" width="2600" height="64" fill="url(#wave)"/></svg>`;
 
 const SCREENS = {
   home() {
@@ -283,15 +302,15 @@ const SCREENS = {
     return `<div class="hero">${SCENE}<div class="hello"><p>${helloEn}</p><h1>${hello}</h1><p class="lead">${due ? `<b>${due}</b> ${due === 1 ? 'word is' : 'words are'} ready to revise today.` : 'No revision due. Learn some new words.'}</p>
       <div class="btns">${due ? '<button class="btn sun" data-act="revise">Revise now</button>' : ''}${s ? `<button class="btn ${due ? 'ghost' : 'sun'}" data-act="resume">Continue ${esc(s.title)}, ${s.res.length} of ${s.cards.length}</button>` : ''}
       <button class="btn ${due || s ? 'ghost' : 'sun'}" data-act="mode-lessons">Practise by lesson</button><button class="btn ghost" data-act="mode-random">Random</button></div></div></div>
-      <div class="stats panel">${ring(pc, `<b>${seen}</b><span>of ${WORDS.length}</span>`)}<div class="nums"><div><b>${WORDS.filter((w) => data.words[w.id]?.last === today()).length}</b>words today</div><div><b>${streak()}</b>day streak</div></div>${weekChart()}</div>
+      <div class="stats panel">${orb(pc, `<b>${seen}</b><span>of ${WORDS.length}</span>`)}<div class="nums"><div><b>${WORDS.filter((w) => data.words[w.id]?.last === today()).length}</b>words today</div><div><b>${streak()}</b>day streak</div></div>${weekChart()}</div>
       <div class="panel today"><div><p class="mut">Word of the day</p><p class="jpbig">${esc(wd.jp)} ${say(wd.id)}</p><p><span class="ro">${esc(wd.romaji)}</span> ${esc(wd.en)} <span class="mut">· Lesson ${wd.lesson}</span></p></div>${marks(wd.id)}</div>
-      <div><div class="head"><h2>Greetings and counting</h2><div class="btns"><a class="btn" href="#greetings">Read greetings</a><a class="btn" href="#counting">Counting charts</a></div></div><div class="less sets">${SETS.map((x) => tile(x.id, '', x.name, x.about)).join('')}</div></div>
+      <div><div class="head"><h2>Greetings and counting</h2><div class="btns"><a class="btn" href="#greetings">${lockIcon()}Read greetings</a><a class="btn" href="#counting">${lockIcon()}Counting charts</a></div></div><div class="less sets">${SETS.map((x) => tile(x.id, '', x.name, x.about)).join('')}</div></div>
       <div><h2>Lessons</h2><div class="less">${LESSONS.map((l) => tile(l, l, TOPICS[l - 1])).join('')}</div></div>`;
   },
   practice() {
     const n = matches().length, c = Number(pref('count')), q = c ? Math.min(c, n) : n;
     return `<h1>Practice</h1><div class="panel form">${field('Words from', seg('from', setup.from, [['lessons', 'Lessons I choose'], ['random', 'Random, all lessons']]))}
-      ${setup.from === 'lessons' ? field('Lessons', `<div class="seg">${LESSONS.map((l) => `<button data-act="pick" data-v="${l}" aria-pressed="${setup.lessons.includes(l)}">${l}</button>`).join('')}</div><div class="btns" style="margin-top:10px"><button class="btn" data-act="all">Select all</button><button class="btn" data-act="none">Clear</button></div>`) + field('Greetings and counting', `<div class="seg">${SETS.map((x) => `<button data-act="pick" data-v="${x.id}" aria-pressed="${setup.lessons.includes(x.id)}">${x.name}</button>`).join('')}</div>`) : ''}
+      ${setup.from === 'lessons' ? field('Lessons', `<div class="seg">${LESSONS.map((l) => `<button data-act="pick" data-v="${l}" aria-pressed="${setup.lessons.includes(l)}">${l}</button>`).join('')}</div><div class="btns" style="margin-top:10px"><button class="btn" data-act="all">Select all</button><button class="btn" data-act="none">Clear</button></div>`) + field('Greetings and counting', !premium ? `<a class="btn" href="#sets">${lockIcon()}Sign in to open these</a>` : `<div class="seg">${SETS.map((x) => `<button data-act="pick" data-v="${x.id}" aria-pressed="${setup.lessons.includes(x.id)}">${x.name}</button>`).join('')}</div>`) : ''}
       ${field('How to practise', seg('mode', setup.mode, [['choice', '4 options'], ['card', 'Flashcard'], ['type', 'Type the answer']]))}
       ${field('Direction', seg('dir', setup.dir, [['mix', 'Mixed'], ['je', 'Japanese → English'], ['ej', 'English → Japanese'], ...(japaneseVoice() ? [['li', 'Listen → English']] : [])]))}
       ${field('Number of questions', seg('p-count', c, [[10, '10'], [20, '20'], [50, '50'], [0, 'All']]))}
@@ -305,12 +324,14 @@ const SCREENS = {
   },
   play() {
     const s = data.session || answered?.last; if (!s) return go('home');
+    if (sessionLocked()) return loginScreen();
     const i = answered ? s.res.length - 1 : s.res.length, c = s.cards[i], w = byId[c.id], je = c.dir !== 'ej', listen = c.dir === 'li', front = je ? w.jp : enPrompt(w), jpBack = !je;
     let body = '';
     const hidden = `<span class="tag">${lessonName(w.lesson)}</span><button class="play-big" data-act="say" data-id="${w.id}" aria-label="Hear the word again"><svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9zM16.5 8.5a5 5 0 010 7M19 6a8.5 8.5 0 010 12"/></svg></button>`;
+    const steps = (answered || flipped) && premium ? premium.steps(w) : '', how = steps ? `<button class="btn" data-act="how" aria-expanded="${howOpen}">${howOpen ? 'Hide the steps' : 'How is it formed?'}</button>` : '', howList = steps && howOpen ? steps : '';
     const face = (text, jp, ask) => `<span class="tag">${lessonName(w.lesson)}${w.group ? ' · Group ' + w.group : ''}</span><span class="big${jp ? '' : ' en'}">${esc(text)}</span><span class="mut">${ask}</span>`;
     if (s.mode === 'card') {
-      body = flipped ? `<div class="face turn">${face(je ? w.en : w.jp, jpBack, '')}<span class="ro">${esc(w.romaji)}</span><span class="mut">${esc(je ? w.jp : w.en)}</span>${say(w.id)}</div><div class="btns"><button class="btn" style="flex:1" data-act="knew" data-v="0">I did not know it</button><button class="btn main" style="flex:1" data-act="knew" data-v="1">I knew it</button></div>`
+      body = flipped ? `<div class="face turn">${face(je ? w.en : w.jp, jpBack, '')}<span class="ro">${esc(w.romaji)}</span><span class="mut">${esc(je ? w.jp : w.en)}</span>${say(w.id)}</div><div class="btns"><button class="btn" style="flex:1" data-act="knew" data-v="0">I did not know it</button><button class="btn main" style="flex:1" data-act="knew" data-v="1">I knew it</button>${how}</div>${howList}`
         : listen ? `<div class="face">${hidden}<span class="mut">Listen, then turn the card</span><button class="btn main" data-act="flip">Turn the card</button></div>` : `<button class="face" data-act="flip">${face(front, je, 'Tap or press Space to turn the card')}</button>`;
     } else {
       body = listen && !answered ? `<div class="face">${hidden}<span class="mut">Listen. What does it mean?</span></div>` : `<div class="face">${face(front, je, je ? 'What does it mean?' : w.pool === 'reply' ? 'What do you say?' : 'Say it in Japanese')}${je ? say(w.id) : ''}</div>`;
@@ -319,7 +340,7 @@ const SCREENS = {
       if (answered) {
         const p = answered.pick >= 0 && !answered.ok ? byId[c.opts[answered.pick]] : null;
         body += `<div class="fb ${answered.ok ? 'low' : 'hard'}" role="status"><span class="st">${answered.ok ? 'Correct' : answered.late ? 'Time is up' : 'Not correct'}</span><span class="jp">${esc(w.jp)} ${say(w.id)}</span><span class="ro">${esc(w.romaji)}</span><span>${esc(w.en)}</span>${w.note ? `<span class="note">${esc(w.note)}</span>` : ''}${p ? `<span class="mut">You chose ${esc(p.jp)} = ${esc(p.en)}</span>` : ''}${answered.typed ? `<span class="mut">You typed: ${esc(answered.typed)}</span>` : ''}</div>
-          <div class="btns">${s.mode === 'type' && !answered.ok && !answered.late ? '<button class="btn" data-act="accept">My answer was right</button>' : ''}<button class="btn main" id="next" style="flex:1" data-act="next">${s.res.length < s.cards.length ? 'Next' : 'See result'}</button></div>`;
+          <div class="btns">${s.mode === 'type' && !answered.ok && !answered.late ? '<button class="btn" data-act="accept">My answer was right</button>' : ''}<button class="btn main" id="next" style="flex:1" data-act="next">${s.res.length < s.cards.length ? 'Next' : 'See result'}</button>${how}</div>${howList}`;
       }
     }
     return `<div class="play"><div class="head"><div><b>${i + 1} of ${s.cards.length}</b> <span class="mut">· ${esc(s.title)}</span></div><a class="btn" href="#home">Stop</a></div>
@@ -330,7 +351,7 @@ const SCREENS = {
   result() {
     if (!result) return go('home');
     const r = result, pc = Math.round(r.ok / r.total * 100);
-    return `<div class="panel done">${ring(pc, `<b class="score">${r.ok} / ${r.total}</b><span>${pc}%</span>`)}<div><p class="mut">${esc(r.title)}</p><p class="jpbig">${pc === 100 ? 'よくできました！' : pc >= 80 ? 'Very good' : 'Keep going'}</p><p>${pc === 100 ? 'Every answer was correct.' : pc >= 80 ? 'Only a few words left to learn.' : 'Practise the missed words again.'}</p>
+    return `<div class="panel done">${orb(pc, `<b class="score">${r.ok} / ${r.total}</b><span>${pc}%</span>`)}<div><p class="mut">${esc(r.title)}</p><p class="jpbig">${pc === 100 ? 'よくできました！' : pc >= 80 ? 'Very good' : 'Keep going'}</p><p>${pc === 100 ? 'Every answer was correct.' : pc >= 80 ? 'Only a few words left to learn.' : 'Practise the missed words again.'}</p>
       <div class="btns">${r.missed.length ? '<button class="btn main" data-act="missed">Practise missed words</button><button class="btn" data-act="missed-rev">Add all missed words to revision</button>' : ''}<a class="btn" href="#practice">New practice</a><a class="btn" href="#home">Home</a></div></div></div>
       ${r.missed.length ? `<div><h2>Missed words (${r.missed.length})</h2><div class="rows">${r.missed.map((id) => row(byId[id])).join('')}</div></div>` : ''}`;
   },
@@ -352,13 +373,14 @@ const SCREENS = {
   words() {
     const sel = (k, label, items) => `<label><span class="lab">${label}</span><select class="field" data-filter="${k}">${items.map(([v, t]) => `<option value="${v}" ${String(filter[k]) === String(v) ? 'selected' : ''}>${t}</option>`).join('')}</select></label>`;
     return `<h1>All words</h1><input class="field" id="q" value="${esc(query)}" placeholder="Search in Japanese, rōmaji or English" aria-label="Search words">
-      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:12px">${sel('lesson', 'Lesson', [['all', 'All lessons'], ...LESSONS.map((l) => [l, 'Lesson ' + l]), ...SETS.map((x) => [x.id, x.name])])}${sel('level', 'Level', [['all', 'Any level'], ['hard', 'Hard'], ['medium', 'Medium'], ['low', 'Low'], ['none', 'Not marked']])}${sel('type', 'Kind', [['all', 'All kinds'], ['word', 'Words'], ['verb', 'Verbs'], ['expression', 'Expressions']])}${sel('script', 'Script', [['all', 'Both'], ['hiragana', 'Hiragana'], ['katakana', 'Katakana']])}</div><div id="found">${found()}</div>`;
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:12px">${sel('lesson', 'Lesson', [['all', 'All lessons'], ...LESSONS.map((l) => [l, 'Lesson ' + l]), ...(premium ? SETS.map((x) => [x.id, x.name]) : [])])}${sel('level', 'Level', [['all', 'Any level'], ['hard', 'Hard'], ['medium', 'Medium'], ['low', 'Low'], ['none', 'Not marked']])}${sel('type', 'Kind', [['all', 'All kinds'], ['word', 'Words'], ['verb', 'Verbs'], ['expression', 'Expressions']])}${sel('script', 'Script', [['all', 'Both'], ['hiragana', 'Hiragana'], ['katakana', 'Katakana']])}</div><div id="found">${found()}</div>`;
   },
   options() {
-    return `<h1>Settings</h1><div class="panel form">${field('Theme', seg('p-theme', pref('theme'), [['system', 'Same as device'], ['light', 'Light'], ['dark', 'Dark']]))}${field('Rōmaji', seg('p-romaji', pref('romaji'), [['on', 'Show'], ['off', 'Hide']]))}
+    return `<h1>Settings</h1><div class="panel form">${field('Theme', seg('p-theme', pref('theme'), [['system', 'Same as device'], ['light', 'Light'], ['dark', 'Dark']]))}${field('Moving water and colours', seg('p-motion', pref('motion'), [['on', 'On'], ['off', 'Off']]))}${field('Rōmaji', seg('p-romaji', pref('romaji'), [['on', 'Show'], ['off', 'Hide']]))}
       ${field('Usual number of questions', seg('p-count', pref('count'), [[10, '10'], [20, '20'], [50, '50'], [0, 'All']]))}${field('Usual timer', seg('p-timer', pref('timer'), [[0, 'Off'], [10, '10 seconds'], [20, '20 seconds']]))}</div>
       <div class="panel form"><h2>Sound</h2>${field('Say Japanese words by themselves', seg('p-voice', pref('voice'), [['on', 'On'], ['off', 'Only when I press the speaker']]))}${field('Right and wrong answer sounds', seg('p-sound', pref('sound'), [['on', 'On'], ['off', 'Off']]))}
       ${japaneseVoice() ? '<div class="btns"><button class="btn" data-act="test-voice">Test the Japanese voice</button></div>' : '<div class="empty"><p><b>No Japanese voice was found on this device.</b> The speaker buttons appear once there is one.</p><p class="mut">Windows: Settings, Time and language, Speech, Add voices, Japanese. Android: install the Japanese voice in Text-to-speech settings. iPhone and Mac usually have one already. Then close the browser and open it again.</p></div>'}</div>
+      <div class="panel form"><h2>Premium</h2>${premium ? `<p>You are signed in. Greetings and counting are open.</p><div class="btns"><button class="btn" data-act="sign-out">Sign out</button><button class="btn" data-act="pass-open" aria-expanded="${passOpen}">Change username or password</button></div>${passOpen ? `<form id="passform" class="form"><p>This makes a new <b>premium.js</b> file. Upload it to your website in place of the old one. The new password works after that.</p><label><span class="lab">New username</span><input class="field" id="newuser" autocomplete="off" autocapitalize="none" spellcheck="false" required></label><label><span class="lab">New password, 12 characters or more</span><input class="field" id="newpass" type="password" autocomplete="new-password" minlength="12" required></label><label><span class="lab">Type the new password again</span><input class="field" id="newpass2" type="password" autocomplete="new-password" required></label><p class="warn" id="passmsg" role="alert" hidden></p><button class="btn main">Make the new file</button><textarea class="field" id="passfile" aria-label="New premium.js file" readonly hidden></textarea><button type="button" class="btn" data-act="pass-copy" id="passcopy" hidden>Copy the file text</button></form>` : ''}` : '<p>Greetings, numbers, time, calendar and counters are locked.</p><div class="btns"><a class="btn main" href="#sets">Sign in</a></div>'}</div>
       <div class="panel form"><h2>Backup</h2><p>Your data stays in this browser only. Clearing browser data deletes it, so export a backup sometimes, and import it on another phone or computer.</p>
       <div class="btns"><button class="btn main" data-act="export">Export my data</button><label class="btn">Import a file<input type="file" id="file" accept=".json,application/json" style="position:absolute;opacity:0;width:1px;height:1px"></label></div>
       <label class="lab" for="backup" style="margin:0">Backup text</label><textarea class="field" id="backup" placeholder="Export puts your backup here. You can also paste a backup here." spellcheck="false">${esc(backup)}</textarea>
@@ -369,43 +391,8 @@ const SCREENS = {
   },
 };
 
-/* ---------- Study pages: greetings and counting ---------- */
-let greetTab = 101, countTab = 'tsu', numText = '100000';
-const bowPicture = (deg, name, use) => { const w = WORDS.find((x) => x.jp === name); return `<div><svg viewBox="0 0 120 120" aria-hidden="true"><path class="wall" d="M62 8V74"/><g transform="rotate(${-deg} 62 74)"><path class="body" d="M62 74V36"/><circle cx="62" cy="21" r="11"/><path class="arm" d="M62 42L57 72"/></g><path class="body" d="M62 74V112H52"/></svg><b>${name}</b><span class="ro">${w.romaji}</span><span>${deg}°</span><span class="mut">${use}</span></div>`; };
-SCREENS.greetings = () => {
-  const list = WORDS.filter((w) => w.lesson === greetTab), secs = [...new Set(list.map((w) => w.sec))];
-  return `<div class="head"><h1>Greetings</h1><button class="btn main" data-act="lesson" data-v="${greetTab}">Practise these</button></div>
-    ${`<div class="seg">${[101, 102, 103].map((l) => `<button data-act="greet-tab" data-v="${l}" aria-pressed="${l === greetTab}">${lessonName(l)}</button>`).join('')}</div>`}
-    ${secs.map((x) => `<div><h2>${x}</h2>${x.startsWith('Bowing') ? `<div class="bows">${bowPicture(15, 'えしゃく', 'Passing someone')}${bowPicture(30, 'けいれい', 'Guests, customers')}${bowPicture(45, 'さいけいれい', 'Sorry, deep thanks')}</div>` : ''}<div class="rows">${list.filter((w) => w.sec === x).map((w) => row(w)).join('')}</div></div>`).join('')}`;
-};
-// Reads a number in Japanese. It groups digits by four: まん is 10,000 and おく is 10 crore.
-const DIGIT = ['', 'いち', 'に', 'さん', 'よん', 'ご', 'ろく', 'なな', 'はち', 'きゅう'];
-function readFour(n, man) {
-  const t = Math.floor(n / 1000), h = Math.floor(n / 100) % 10, x = Math.floor(n / 10) % 10;
-  return [t && ({ 1: man ? 'いっせん' : 'せん', 3: 'さんぜん', 8: 'はっせん' }[t] || DIGIT[t] + 'せん'), h && ({ 1: 'ひゃく', 3: 'さんびゃく', 6: 'ろっぴゃく', 8: 'はっぴゃく' }[h] || DIGIT[h] + 'ひゃく'), (x ? (x === 1 ? '' : DIGIT[x]) + 'じゅう' : '') + DIGIT[n % 10]].filter(Boolean).join(' ');
-}
-function readNumber(n) {
-  if (n === 0) return 'れい / ゼロ';
-  const oku = Math.floor(n / 1e8), man = Math.floor(n / 1e4) % 1e4, rest = n % 1e4;
-  return [oku && readFour(oku) + 'おく', man && readFour(man, true) + 'まん', rest && readFour(rest)].filter(Boolean).join('、 ');
-}
-const numberOut = () => { const n = Number(numText); return numText === '' ? '<p class="mut">Type a number.</p>' : `<p class="jpbig">${readNumber(n)} <button class="say" data-act="say-num" aria-label="Hear the number"><svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9zM17 9a4 4 0 010 6"/></svg></button></p><p class="mut">${n.toLocaleString('en-IN')} · in groups of four: ${String(n).replace(/\B(?=(\d{4})+$)/g, ' ')}</p>`; };
-const CHART = [['No change', ['tsu', 'ban', 'dai', 'mai', 'nin', 'nen']], ['K sounds', ['ko', 'kai', 'floor', 'ken', 'kagetsu']], ['S sounds', ['sai', 'satsu', 'chaku', 'soku', 'shukan']], ['H sounds', ['hon', 'hai', 'hiki', 'fun']], ['Clock and calendar', ['ji', 'jikan', 'gatsu', 'week']]];
-const poolWords = (key) => WORDS.filter((w) => w.pool === key);
-const poolName = (key) => poolWords(key)[0].sec;
-SCREENS.counting = () => {
-  const w0 = poolWords(countTab), first = (j) => j.split(' / ')[0], c = (w) => `<td class="${w.k === 'っ' ? 'k1' : w.k === 'dk' ? 'k2' : w.k === 'sp' ? 'k3' : ''}">${esc(first(w.jp))}</td>`;
-  return `<h1>Counting</h1>
-    <div class="panel form"><h2>Any number in Japanese</h2><label class="lab" for="num" style="margin:0">Type a number, up to 10 crore</label><input class="field" id="num" inputmode="numeric" autocomplete="off" value="${numText}"><div id="numout">${numberOut()}</div>
-      <p>Indian numbers use lakh and crore. Japanese uses まん (10,000) and おく (10 crore): 1 lakh = <b>じゅうまん</b>, 10 lakh = <b>ひゃくまん</b>, 1 crore = <b>いっせんまん</b>, 10 crore = <b>いちおく</b>.</p></div>
-    <div><h2>Four families</h2><div class="fams"><div><b>No change</b><p>ばん だい まい にん ねん</p><span>Just number + counter. People are special: ひとり, ふたり, よにん.</span></div><div><b>K sounds</b><p>こ かい けん かげつ</p><span>1, 6, 8, 10 get a small っ: いっこ, ろっこ, はっこ, じゅっこ.</span></div><div><b>S sounds</b><p>さい さつ ちゃく そく しゅうかん</p><span>Only 1, 8, 10 get a small っ. 6 stays ろく: ろくさつ.</span></div><div><b>H sounds</b><p>ほん はい ひき ふん</p><span>1, 6, 8, 10 get っ + ぱ ぴ ぷ ぽ. 3 gets ば び ぼ: さんぼん.</span></div></div>
-      <ul class="tips"><li><b>3 and なん are twins:</b> さんぼん, なんぼん. さんがい, なんがい. さんぞく, なんぞく.</li><li><b>4, 7, 9:</b> usually よん, なな, きゅう. Months: しがつ, しちがつ, くがつ. O’clock: よじ, しちじ, くじ.</li><li><b>Minutes:</b> ぷん for 1, 3, 4, 6, 8, 10. ふん for 2, 5, 7, 9.</li><li><b>Learn by heart:</b> ひとり, ふたり, よにん, よねん, よじ, はたち (20 years old), はんとし (half a year).</li></ul></div>
-    <div><h2>See and hear one counter</h2>${CHART.map(([name, keys]) => `<p class="lab" style="margin:14px 0 6px">${name}</p><div class="seg">${keys.map((k) => `<button data-act="count-tab" data-v="${k}" aria-pressed="${k === countTab}">${poolName(k).split(':')[0]}${k === 'floor' ? ' (floor)' : k === 'kai' ? ' (times)' : ''}</button>`).join('')}</div>`).join('')}
-      <div class="panel" id="onecounter" style="margin-top:18px"><div class="head"><h2>${poolName(countTab)}</h2><button class="btn main" data-act="count-practise">Practise these</button></div><div class="count">${w0.map((w) => `<div class="${w.k === 'っ' ? 'k1' : w.k === 'dk' ? 'k2' : w.k === 'sp' ? 'k3' : ''}">${say(w.id)}<div><b>${esc(w.jp)}</b><span class="ro">${esc(w.romaji)}</span><span>${esc(w.en)}</span></div></div>`).join('')}</div><p class="keys"><span class="k1">small っ</span><span class="k2">sound change</span><span class="k3">special reading</span></p></div></div>
-    <div><h2>Which counter do I use?</h2><div class="which">${[['People', 'にん'], ['General things', 'つ'], ['Long and thin: pens, bottles, umbrellas', 'ほん'], ['Flat: paper, shirts, stamps', 'まい'], ['Machines, cars', 'だい'], ['Small or round: eggs, sweets', 'こ'], ['Books, notebooks', 'さつ'], ['Drinks in cups', 'はい'], ['Small animals: cats, dogs, fish', 'ひき'], ['Clothes: suits, coats', 'ちゃく'], ['Pairs of shoes, socks', 'そく'], ['Houses, shops', 'けん'], ['Floors', 'かい'], ['How many times', 'かい'], ['Order, number', 'ばん'], ['Age', 'さい']].map(([a, b]) => `<div><span>${a}</span><b>～${b}</b></div>`).join('')}</div>
-      <p style="margin-top:14px">Thing + を / が + <b>counter</b> + verb: ペンを <b>さんぼん</b> かいました。 ねこが <b>にひき</b> います。</p></div>
-    <div><h2>All counters on one chart</h2><div class="scroll" tabindex="0" role="region" aria-label="Counter chart, scroll sideways"><table class="chart"><thead><tr><th>Counter</th>${[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => `<th>${n}</th>`).join('')}<th>?</th></tr></thead><tbody>${CHART.slice(0, 4).flatMap(([, keys]) => keys).map((k) => `<tr><th>${poolName(k)}</th>${poolWords(k).filter((w) => w.n <= 11 && !(k === 'kagetsu' && w.same === 'half' && w.jp === 'はんとし')).map(c).join('')}</tr>`).join('')}</tbody></table></div></div>`;
-};
+/* ---------- Premium pages: locked until you sign in (see section 9) ---------- */
+let premium = null, howOpen = false;
 
 // Search ignores spaces, kana type and long-vowel marks.
 const flat = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
@@ -415,7 +402,7 @@ function search(text) {
 }
 const revFound = () => { if (!plain(revQuery)) return ''; const a = search(revQuery); return a.length ? a.slice(0, 12).map((w) => row(w)).join('') + (a.length > 12 ? `<p class="mut small">${a.length - 12} more. Type more letters to narrow it down.</p>` : '') : '<p class="mut">No word found.</p>'; };
 function found() {
-  const a = (plain(query) ? search(query) : WORDS).filter((w) => (filter.lesson === 'all' || w.lesson === Number(filter.lesson)) && (filter.level === 'all' || (levelOf(w.id) || 'none') === filter.level) && (filter.type === 'all' || w.type === filter.type) && (filter.script === 'all' || w.script === filter.script));
+  const a = (plain(query) ? search(query) : WORDS).filter((w) =>  (filter.lesson === 'all' || w.lesson === Number(filter.lesson)) && (filter.level === 'all' || (levelOf(w.id) || 'none') === filter.level) && (filter.type === 'all' || w.type === filter.type) && (filter.script === 'all' || w.script === filter.script));
   return `<p class="mut">${a.length} ${a.length === 1 ? 'word' : 'words'}</p><div class="rows">${a.slice(0, shown).map((w) => row(w)).join('')}</div>${a.length > shown ? '<button class="btn wide" data-act="more" style="margin-top:14px">Show more</button>' : ''}`;
 }
 
@@ -428,12 +415,33 @@ function render() {
   clearInterval(ticker);
   const r = route(), html = SCREENS[r]();
   if (r !== 'play') hush();
-  document.body.classList.toggle('playing', r === 'play');
+  document.body.classList.toggle('playing', r === 'play' && !sessionLocked());
   if (!html) return;
   $('#app').innerHTML = html;
   document.querySelectorAll('#nav a').forEach((a) => (a.hash === '#' + r ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
-  if (r === 'play') { if (answered) $('#next')?.focus({ preventScroll: true }); else { $('#typed')?.focus({ preventScroll: true }); startClock(); } autoSpeak(data.session || answered.last); $('#next')?.scrollIntoView({ block: 'nearest' }); }
+  moveDrop();
+  if (r === 'play' && !sessionLocked()) { if (answered) $('#next')?.focus({ preventScroll: true }); else { $('#typed')?.focus({ preventScroll: true }); startClock(); } autoSpeak(data.session || answered.last); $('#next')?.scrollIntoView({ block: 'nearest' }); }
 }
+// The droplet behind the current menu item slides and stretches like water.
+let dropAt = null;
+function moveDrop() {
+  const drop = $('#drop'), a = $('#nav a[aria-current]');
+  drop.style.opacity = a ? 1 : 0;
+  if (!a) { dropAt = null; return; }
+  const spot = [a.offsetLeft, a.offsetTop, a.offsetWidth, a.offsetHeight].join();
+  if (spot === dropAt) return;
+  drop.style.transition = dropAt === null ? 'none' : '';
+  Object.assign(drop.style, { left: a.offsetLeft + 'px', top: a.offsetTop + 'px', width: a.offsetWidth + 'px', height: a.offsetHeight + 'px' });
+  if (dropAt !== null && pref('motion') === 'on' && !matchMedia('(prefers-reduced-motion:reduce)').matches) drop.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.22,.78)' }, { transform: 'scale(.94,1.08)' }, { transform: 'scale(1)' }], { duration: 520, easing: 'ease-out' });
+  dropAt = spot;
+}
+window.addEventListener('resize', () => { dropAt = null; moveDrop(); });
+document.fonts?.ready.then(() => { dropAt = null; moveDrop(); });
+// Light on the glass follows the mouse.
+document.addEventListener('pointermove', (e) => {
+  const b = e.pointerType === 'mouse' && e.target.closest?.('.btn,.less button,.opts button,.tabs button'); if (!b) return;
+  const q = b.getBoundingClientRect(); b.style.setProperty('--mx', e.clientX - q.left + 'px'); b.style.setProperty('--my', e.clientY - q.top + 'px');
+}, { passive: true });
 function startClock() {
   const s = data.session; if (!s?.timer || flipped) return;
   const t0 = Date.now();
@@ -450,7 +458,87 @@ let toastTimer;
 function toast(text) { const t = $('#toast'); t.textContent = text; t.classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('on'), 2200); }
 
 /* =====================================================================
-   9. BUTTONS AND KEYS
+   9. PREMIUM: sign in, unlock, sign out
+   The locked pages are in premium.js, encrypted with AES-256. The key is made
+   from the username and password (PBKDF2), so neither is written in any file.
+   ===================================================================== */
+let signMsg = '', checking = true, busy = false, passOpen = false, premiumText = '', afterSign = 0;
+const LOCKED = ['greetings', 'counting', 'sets'], freeCount = WORDS.length;
+const sessionLocked = () => !!data.session && data.session.cards.some((c) => !byId[c.id]);
+const loginScreen = () => (checking ? '<p class="mut">Opening…</p>' : `<div class="panel login"><div class="lock"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2.5"/><path d="M8 11V8a4 4 0 018 0v3"/></svg></div><h1>${{ counting: 'Counting charts', greetings: 'Read greetings' }[route()] || (route() === 'sets' && setInfo[afterSign]?.name) || 'Greetings and counting'}</h1><p class="mut">This is premium content. Sign in to open it.</p>
+  <form id="signform" class="form"><label><span class="lab">Username</span><input class="field" id="user" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
+  <label><span class="lab">Password</span><input class="field" id="pass" type="password" autocomplete="current-password" required></label>
+  <div class="checks"><label><input type="checkbox" id="showpass"> Show password</label><label><input type="checkbox" id="keep" checked> Keep me signed in on this device</label></div>
+  <p class="warn" id="signmsg" role="alert" ${signMsg ? '' : 'hidden'}>${signMsg}</p><button class="btn main wide" id="signbtn">Sign in</button></form><a href="#home">Back to home</a></div>`);
+LOCKED.forEach((r) => { SCREENS[r] = loginScreen; });
+
+const bytes = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+const base64 = (buf) => { let s = ''; for (const b of new Uint8Array(buf)) s += String.fromCharCode(b); return btoa(s); };
+async function makeKey(user, pass, salt, iter, use) {
+  const start = await crypto.subtle.importKey('raw', new TextEncoder().encode(user.trim().toLowerCase() + '\n' + pass), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({ name: 'PBKDF2', salt, iterations: iter, hash: 'SHA-256' }, start, { name: 'AES-GCM', length: 256 }, false, [use]);
+}
+// Throws when the key is wrong, because AES-GCM checks the text.
+async function unlock(key) {
+  const text = new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes(PREMIUM.iv) }, key, bytes(PREMIUM.data)));
+  const { code, words } = JSON.parse(text);
+  words.forEach((w) => { place.set(w.id, WORDS.length); WORDS.push(w); byId[w.id] = w; kana.set(w.id, kanaOf(w)); meaningWords.set(w.id, meaningOf(w)); });
+  const tag = document.createElement('script'); tag.textContent = code; document.head.append(tag); tag.remove();
+  premium = window.openPremiumPages({ esc, row, say, lessonName, startSession, sayText, keepPlace, render, $ });
+  delete window.openPremiumPages;
+  premiumText = text; Object.assign(SCREENS, premium.screens); Object.assign(ACTIONS, premium.actions);
+  SCREENS.sets = () => { if (afterSign) { setup.from = 'lessons'; setup.level = setup.type = setup.script = 'all'; setup.lessons = [afterSign]; setPref('lesson', afterSign); afterSign = 0; } location.replace('#practice'); return ''; };
+}
+function lockAgain() {
+  Object.keys(premium.actions).forEach((k) => delete ACTIONS[k]);
+  WORDS.splice(freeCount).forEach((w) => { delete byId[w.id]; [place, kana, meaningWords].forEach((m) => m.delete(w.id)); });
+  result = answered = null; dropLockedSets(); filter.lesson = 'all';
+  LOCKED.forEach((r) => { SCREENS[r] = loginScreen; });
+  premium = null; premiumText = ''; passOpen = false; howOpen = false;
+}
+function dropLockedSets() { setup.lessons = setup.lessons.filter((l) => l <= 25); if (!setup.lessons.length) setup.lessons = [1]; }
+// "Keep me signed in" stores only the finished key, in a form the browser will not show. The password is never stored.
+const keyBox = (mode, job) => new Promise((done, fail) => {
+  const open = indexedDB.open('jpApp', 1);
+  open.onupgradeneeded = () => open.result.createObjectStore('keys');
+  open.onerror = () => fail(open.error);
+  open.onsuccess = () => { const db = open.result, tx = db.transaction('keys', mode), ask = job(tx.objectStore('keys')); tx.oncomplete = () => { db.close(); done(ask.result); }; tx.onerror = () => { db.close(); fail(tx.error); }; };
+});
+async function signIn() {
+  if (busy) return;
+  const user = $('#user').value, pass = $('#pass').value, keep = $('#keep').checked, msg = $('#signmsg');
+  if (!globalThis.crypto?.subtle) { msg.textContent = 'This browser can only open premium pages on a secure address that starts with https.'; msg.hidden = false; return; }
+  busy = true; $('#signbtn').textContent = 'Checking…'; msg.hidden = true;
+  try {
+    const key = await makeKey(user, pass, bytes(PREMIUM.salt), PREMIUM.iter, 'decrypt');
+    await unlock(key); signMsg = '';
+    try { await (keep ? keyBox('readwrite', (s) => s.put(key, 'premium')) : keyBox('readwrite', (s) => s.delete('premium'))); } catch (e) { /* stays signed in until the page closes */ }
+    busy = false; render(); toast('Signed in');
+  } catch (e) {
+    busy = false;
+    if ($('#signform')) { $('#signbtn').textContent = 'Sign in'; msg.textContent = 'The username or password is not correct.'; msg.hidden = false; $('#pass').select(); }
+  }
+}
+async function openSavedKey() {
+  try { const key = await keyBox('readonly', (s) => s.get('premium')); if (key) await unlock(key); }
+  catch (e) { try { await keyBox('readwrite', (s) => s.delete('premium')); } catch (e2) { /* no storage */ } }
+  checking = false; if (!premium) dropLockedSets();
+  if (route() !== 'play' || $('.play') === null) { const y = scrollY; render(); scrollTo(0, y); }
+}
+async function changePassword() {
+  const user = $('#newuser').value, pass = $('#newpass').value, msg = $('#passmsg');
+  msg.textContent = pass !== $('#newpass2').value ? 'The two passwords are not the same.' : user.trim() && pass.toLowerCase().includes(user.trim().toLowerCase()) ? 'Do not put your username inside the password. It is easy to guess.' : '';
+  msg.hidden = !msg.textContent; if (msg.textContent) return;
+  const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12)), iter = 600000;
+  const box = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await makeKey(user, pass, salt, iter, 'encrypt'), new TextEncoder().encode(premiumText));
+  const file = `// Locked pages. Made by the app: do not edit.\nconst PREMIUM = ${JSON.stringify({ iter, salt: base64(salt), iv: base64(iv), data: base64(box) })};\n`;
+  $('#passfile').value = file; $('#passfile').hidden = $('#passcopy').hidden = false; $('#newpass').value = $('#newpass2').value = '';
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([file], { type: 'text/javascript' })); a.download = 'premium.js'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  toast('New premium.js is ready');
+}
+
+/* =====================================================================
+   10. BUTTONS AND KEYS
    ===================================================================== */
 // The browser reads the word aloud with the device's own Japanese voice.
 function japaneseVoice() { try { return speechSynthesis.getVoices().find((v) => v.lang.toLowerCase().startsWith('ja')) || null; } catch (e) { return null; } }
@@ -501,6 +589,7 @@ function lessonTitle() {
   const l = setup.lessons, base = setup.from === 'random' ? 'Random' : l.length === 1 ? lessonName(l[0]) : l.some((x) => x > 25) ? 'Mixed practice' : l.length === LESSONS.length ? 'All lessons' : l.length + ' lessons';
   return base + (LEVEL_NAME[setup.level] ? ', ' + LEVEL_NAME[setup.level] : '');
 }
+const keepPlace = () => { const y = scrollY; render(); scrollTo(0, y); };
 const ACTIONS = {
   set(b) { const k = b.dataset.k, v = b.dataset.v; if (k.startsWith('p-')) setPref(k.slice(2), v); else setup[k] = v; render(); document.querySelector(`[data-k="${k}"][data-v="${v}"]`)?.focus({ preventScroll: true }); },
   pick(b) { const l = Number(b.dataset.v); chooseLessons(setup.lessons.includes(l) ? setup.lessons.filter((x) => x !== l) : [...setup.lessons, l]); },
@@ -508,13 +597,13 @@ const ACTIONS = {
   filters() { moreOpen = !moreOpen; render(); $('[data-act=filters]').focus({ preventScroll: true }); },
   start() { startSession(matches(), lessonTitle(), { count: Number(pref('count')), order: setup.order }); },
   'mode-lessons'() { setup.from = 'lessons'; setup.level = 'all'; go('practice'); }, 'mode-random'() { setup.from = 'random'; setup.level = 'all'; go('practice'); },
-  lesson(b) { Object.assign(setup, { from: 'lessons', level: 'all', type: 'all', script: 'all', lessons: [Number(b.dataset.v)] }); setPref('lesson', b.dataset.v); go('practice'); },
+  lesson(b) { if (Number(b.dataset.v) > 25 && !premium) { afterSign = Number(b.dataset.v); return void go('sets'); } Object.assign(setup, { from: 'lessons', level: 'all', type: 'all', script: 'all', lessons: [Number(b.dataset.v)] }); setPref('lesson', b.dataset.v); go('practice'); },
   resume() { spoken = ''; answered = null; flipped = false; go('play'); },
   flip() { flipped = true; render(); }, knew(b) { answer(b.dataset.v === '1'); next(); },
   opt(b) { const c = data.session.cards[data.session.res.length], k = Number(b.dataset.v); answer(c.opts[k] === c.id, { pick: k }); render(); },
-  'greet-tab'(b) { greetTab = Number(b.dataset.v); render(); }, 'say-num'() { sayText(readNumber(Number(numText)).split(' / ')[0].replace(/、/g, '')); },
-  'count-tab'(b) { countTab = b.dataset.v; const y = scrollY; render(); scrollTo(0, y); $('#onecounter').scrollIntoView({ block: 'nearest' }); },
-  'count-practise'() { const list = poolWords(countTab); startSession(list, poolName(countTab), { mode: 'choice' }); },
+  async 'sign-out'() { lockAgain(); try { await keyBox('readwrite', (s) => s.delete('premium')); } catch (e) { /* no storage */ } render(); toast('Signed out'); },
+  'pass-open'() { passOpen = !passOpen; keepPlace(); }, 'pass-copy'() { const t = $('#passfile'); navigator.clipboard?.writeText(t.value).then(() => toast('Copied'), () => { t.select(); toast('Press Ctrl+C to copy'); }); },
+  how() { howOpen = !howOpen; keepPlace(); $('[data-act=how]')?.focus({ preventScroll: true }); },
   'test-voice'() { speak('L01-001'); }, next, accept: acceptTyped, say(b) { speak(b.dataset.id); },
   level(b) { setLevel(b.dataset.id, b.dataset.v); route() === 'levels' ? render() : refreshMarks(b.dataset.id, b); },
   rev(b) { const id = b.dataset.id; toggleRevision(id); toast(data.revision[id] ? 'Added to revision' : 'Removed from revision'); route() === 'revision' ? render() : refreshMarks(id, b); },
@@ -538,22 +627,24 @@ const ACTIONS = {
 function refreshMarks(id, b) { document.querySelectorAll(`[data-marks="${id}"]`).forEach((m) => (m.innerHTML = marksInner(id))); document.querySelector(`[data-marks="${id}"] [data-act="${b.dataset.act}"]${b.dataset.v ? `[data-v="${b.dataset.v}"]` : ''}`)?.focus({ preventScroll: true }); }
 
 document.addEventListener('click', (e) => { const b = e.target.closest('[data-act]'); if (b && !b.disabled) ACTIONS[b.dataset.act](b); });
-document.addEventListener('submit', (e) => { e.preventDefault(); if (e.target.id !== 'typeform') return; const text = $('#typed').value; if (!text.trim()) return; const c = data.session.cards[data.session.res.length]; answer(typedOk(byId[c.id], c.dir, text), { typed: text }); render(); });
+document.addEventListener('submit', (e) => { e.preventDefault(); if (e.target.id === 'signform') return void signIn(); if (e.target.id === 'passform') return void changePassword(); if (e.target.id !== 'typeform') return; const text = $('#typed').value; if (!text.trim()) return; const c = data.session.cards[data.session.res.length]; answer(typedOk(byId[c.id], c.dir, text), { typed: text }); render(); });
 document.addEventListener('input', (e) => {
   const t = e.target;
   if (t.id === 'q') { query = t.value; shown = 50; $('#found').innerHTML = found(); }
   if (t.id === 'revq') { revQuery = t.value; $('#revfound').innerHTML = revFound(); }
-  if (t.id === 'num') { numText = t.value.replace(/\D/g, '').slice(0, 9); if (Number(numText) > 1e8) numText = '100000000'; if (t.value.replace(/,/g, '') !== numText) t.value = numText; $('#numout').innerHTML = numberOut(); }
+  premium?.input(t);
   if (t.id === 'backup') backup = t.value;
   if (t.dataset.note && data.revision[t.dataset.note]) { data.revision[t.dataset.note].note = t.value; save(); }
 });
 document.addEventListener('change', (e) => {
   const t = e.target;
+  premium?.change(t);
+  if (t.id === 'showpass') $('#pass').type = t.checked ? 'text' : 'password';
   if (t.dataset.filter) { filter[t.dataset.filter] = t.value; shown = 50; $('#found').innerHTML = found(); }
   if (t.id === 'file' && t.files[0]) t.files[0].text().then(checkBackup, () => toast('The file could not be read.'));
 });
 document.addEventListener('keydown', (e) => {
-  if (route() !== 'play' || e.ctrlKey || e.metaKey || e.altKey || e.repeat || e.target.closest('input')) return;
+  if (route() !== 'play' || sessionLocked() || e.ctrlKey || e.metaKey || e.altKey || e.repeat || e.target.closest('input')) return;
   const s = data.session, onButton = e.target.closest('button,a');
   if (s?.mode === 'choice' && !answered && /^[1-4]$/.test(e.key)) document.querySelector(`[data-act=opt][data-v="${e.key - 1}"]`)?.click();
   else if (e.key === ' ' && s?.mode === 'card' && !flipped && !onButton) { e.preventDefault(); ACTIONS.flip(); }
@@ -564,10 +655,11 @@ window.addEventListener('hashchange', () => { if (route() !== 'play' || !data.se
 window.addEventListener('storage', (e) => { if (e.key === KEY && route() !== 'play') { load(); render(); } });
 
 /* =====================================================================
-   10. START
+   11. START
    ===================================================================== */
 load(); applyPrefs(); checkVoice();
 try { speechSynthesis.addEventListener('voiceschanged', checkVoice); } catch (e) { /* none */ }
 setup.lessons = pref('lesson').split('.').map(Number).filter((l) => LESSONS.includes(l) || setInfo[l]);
 render();
+openSavedKey();
 }
